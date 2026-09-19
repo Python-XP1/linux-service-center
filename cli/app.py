@@ -1,10 +1,15 @@
 from cli.menu import CliMenu
 
 
-def main():
+def main() -> int:
     app = CliMenu()
-    app.run()
+    try:
+        app.run()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return 0
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

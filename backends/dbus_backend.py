@@ -5,6 +5,9 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backends import systemctl_backend
+from core.service_target import validate_scope
+from core.systemd_units import inferred_status_for_unloaded_unit
+from models.service_discovery import ServiceEntryListing
 from models.service_entry import ServiceEntry
 
 try:
@@ -22,10 +25,12 @@ SYSTEMD_OBJECT_PATH = "/org/freedesktop/systemd1"
 
 
 def get_bus(scope: str = "system"):
+    validated_scope = validate_scope(scope)
+
     if PYDBUS_IMPORT_ERROR:
         raise RuntimeError(f"pydbus not available: {PYDBUS_IMPORT_ERROR}")
 
-    if scope == "user":
+    if validated_scope == "user":
         return SessionBus()
 
     return SystemBus()
@@ -47,7 +52,8 @@ def is_dbus_available(scope: str = "system") -> tuple[bool, str]:
 
 def list_units(scope: str = "system") -> tuple[bool, list | str]:
     try:
-        manager = get_manager(scope)
+        validated_scope = validate_scope(scope)
+        manager = get_manager(validated_scope)
         raw_units = manager.ListUnits()
     except Exception as error:
         return False, str(error)
@@ -69,6 +75,31 @@ def list_units(scope: str = "system") -> tuple[bool, list | str]:
     return True, units
 
 
+def list_unit_file_states(scope: str = "system") -> tuple[bool, dict | str]:
+    try:
+        validated_scope = validate_scope(scope)
+        manager = get_manager(validated_scope)
+        raw_files = manager.ListUnitFiles()
+    except Exception as error:
+        return False, str(error)
+
+    states: dict[str, str] = {}
+
+    for unit_file in raw_files:
+        if len(unit_file) < 2:
+            continue
+
+        unit_name = Path(str(unit_file[0])).name
+        state = str(unit_file[1])
+
+        if not unit_name.endswith(".service"):
+            continue
+
+        states[unit_name] = state
+
+    return True, states
+
+
 def list_services(scope: str = "system"):
     return list_units(scope)
 
@@ -76,12 +107,21 @@ def list_services(scope: str = "system"):
 def list_service_entries(
     scope: str = "system",
 ) -> tuple[bool, list[ServiceEntry] | str]:
-    ok, result = list_units(scope)
+    try:
+        validated_scope = validate_scope(scope)
+    except ValueError as error:
+        return False, str(error)
+
+    ok, result = list_units(validated_scope)
 
     if not ok:
         return False, result
 
+    states_ok, states_result = list_unit_file_states(validated_scope)
+    states = states_result if states_ok else {}
+
     entries = []
+    entries_by_name: dict[str, ServiceEntry] = {}
 
     for unit in result:
         unit_name = unit.get("name", "")
@@ -89,18 +129,43 @@ def list_service_entries(
         if not unit_name.endswith(".service"):
             continue
 
-        entries.append(
-            ServiceEntry(
-                name=unit.get("description") or unit_name,
-                service=unit_name,
-                scope=scope,
-                status=unit.get("active_state", "unknown"),
-                startup=unit.get("load_state", "unknown"),
-                uptime="-",
-            )
+        entry = ServiceEntry(
+            name=unit.get("description") or unit_name,
+            service=unit_name,
+            scope=validated_scope,
+            status=unit.get("active_state", "unknown"),
+            startup=states.get(unit_name, "unknown"),
+            uptime="-",
+        )
+        entries.append(entry)
+        entries_by_name[unit_name] = entry
+
+    for unit_name, state in states.items():
+        if unit_name in entries_by_name:
+            continue
+
+        entry = ServiceEntry(
+            name=unit_name,
+            service=unit_name,
+            scope=validated_scope,
+            status=inferred_status_for_unloaded_unit(unit_name, state),
+            startup=state,
+            uptime="-",
+        )
+        entries.append(entry)
+        entries_by_name[unit_name] = entry
+
+    if not states_ok:
+        return (
+            True,
+            ServiceEntryListing(
+                entries,
+                complete=False,
+                warning=f"DBus unit-file listing failed: {states_result}",
+            ),
         )
 
-    return True, entries
+    return True, ServiceEntryListing(entries)
 
 
 def get_unit_properties(
@@ -126,8 +191,12 @@ def get_unit_properties(
         "FragmentPath",
         "MainPID",
     ]:
-        if hasattr(unit, key):
+        try:
             properties[key] = getattr(unit, key)
+        except AttributeError:
+            continue
+        except Exception as error:
+            return False, f"DBus property {key} failed: {error}"
 
     return True, properties
 

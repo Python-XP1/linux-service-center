@@ -1,0 +1,8 @@
+linux-service-center (0.10.0~dev1) unstable; urgency=medium
+
+  * Development Debian package for Linux Service Center 0.10.0.
+  * Package supported GUI/CLI runtime modules without repository-local state,
+    tests, screenshots or legacy implementations.
+  * Install XDG-aware service management and diagnostics runtime.
+
+ -- PythonXP <pythonxp@localhost>  Sat, 19 Sep 2026 12:00:00 +0200

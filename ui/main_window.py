@@ -2,45 +2,32 @@ from ui import theme
 
 # ui/main_window.py
 
-import json
-import subprocess
 import tkinter as tk
 import webbrowser
-from datetime import datetime
-from pathlib import Path
 from tkinter import ttk, messagebox
 
-from diagnostics.system_info import get_system_metrics
 from core.app_settings import (
     get_skip_advanced_warning,
     set_mode,
     set_skip_advanced_warning,
 )
-from core.config_loader import (
-    add_service_to_config,
-    load_services,
-    remove_service_from_config,
-)
-from core.service_manager import (
-    list_service_entries,
-    start_service,
-    stop_service,
-    restart_service,
-    enable_service,
-    disable_service,
-    get_service_logs,
-)
-from assistant.backend_assistant import get_backend_info
-
-
-FAVORITES_FILE = Path("favorites.json")
+from ui.background_tasks import UiTaskRunner
+from core.url_safety import validated_service_url
 
 
 class MainWindow:
+    """Tkinter view/base class.
+
+    Service discovery, persistence, authentication, filtering, details, logs
+    and mutations are supplied by ApplicationWindow through shared core paths.
+    Instantiate the supported GUI through ui.app / ApplicationWindow.
+    """
+
     def __init__(self):
         self.root = tk.Tk()
         self.root.title("Linux Service Center")
         self.root.geometry("1100x650")
+        self.task_runner = UiTaskRunner(self.root)
 
         self.services = []
         self.visible_services = []
@@ -49,20 +36,79 @@ class MainWindow:
         self.auto_refresh_enabled = tk.BooleanVar(value=True)
         self.auto_refresh_interval_ms = 10000
         self.refresh_status_var = tk.StringVar(value="Last refresh: never")
+        self.backend_status_var = tk.StringVar(value="Backend: checking...")
         self.metrics_var = tk.StringVar(value="🌡️ n/a   💾 n/a   🧠 n/a   ⚙️ n/a")
         self.advanced_mode = False
         self.safe_mode = tk.StringVar(value="normal")
         self.advanced_timeout_ms = 300000
         self.advanced_timer_id = None
-        self.favorites = self.load_favorites()
+        self.favorites = set()
 
         self.build_ui()
         self.refresh_services()
-        self.schedule_auto_refresh()
+        self.schedule_auto_refresh(refresh_now=False)
+
+    def load_favorites(self):
+        """Load favorites through the supported application/core path."""
+        raise NotImplementedError
+
+    def save_favorites(self, favorites):
+        """Persist favorites through the supported application/core path."""
+        raise NotImplementedError
+
+    def verify_sudo_password(self, password: str) -> bool:
+        """Validate administrator credentials through the shared auth helper."""
+        raise NotImplementedError
+
+    def refresh_services(self):
+        """Refresh service discovery through the shared catalog."""
+        raise NotImplementedError
+
+    def render_services(self):
+        """Render services using shared filtering semantics."""
+        raise NotImplementedError
+
+    def show_service_details(self):
+        """Show details through the shared details model."""
+        raise NotImplementedError
+
+    def show_logs_selected(self):
+        """Show logs through the shared service-manager facade."""
+        raise NotImplementedError
+
+    def toggle_selected_favorite(self):
+        """Toggle favorites through the shared persistence layer."""
+        raise NotImplementedError
+
+    def add_service_dialog(self):
+        """Open the application-level add-service flow."""
+        raise NotImplementedError
+
+    def remove_selected_service(self):
+        """Run the application-level remove-service flow."""
+        raise NotImplementedError
+
+    def start_selected(self):
+        """Start the selected service through the shared mutation path."""
+        raise NotImplementedError
+
+    def stop_selected(self):
+        """Stop the selected service through the shared mutation path."""
+        raise NotImplementedError
+
+    def restart_selected(self):
+        """Restart the selected service through the shared mutation path."""
+        raise NotImplementedError
+
+    def enable_selected(self):
+        """Enable the selected service through the shared mutation path."""
+        raise NotImplementedError
+
+    def disable_selected(self):
+        """Disable the selected service through the shared mutation path."""
+        raise NotImplementedError
 
     def build_ui(self):
-        backend = get_backend_info()
-
         self.root.configure(bg=theme.BG_MAIN)
 
         style = ttk.Style()
@@ -112,7 +158,7 @@ class MainWindow:
 
         tk.Label(
             header,
-            text=f"Backend: {backend['active_backend']}",
+            textvariable=self.backend_status_var,
             bg=theme.BG_MAIN,
             fg=theme.ACCENT_GOLD,
             font=("Arial", 11, "bold"),
@@ -488,15 +534,6 @@ class MainWindow:
         self.root.wait_window(dialog)
         return result["password"]
 
-    def verify_sudo_password(self, password: str) -> bool:
-        result = subprocess.run(
-            ["sudo", "-S", "-v"],
-            input=password + "\n",
-            text=True,
-            capture_output=True,
-        )
-        return result.returncode == 0
-
     def is_advanced_mode(self):
         return self.advanced_mode
 
@@ -551,191 +588,11 @@ class MainWindow:
         ]:
             theme.set_button_state(button, state)
 
-    def load_favorites(self):
-        if not FAVORITES_FILE.exists():
-            self.save_favorites(set())
-            return set()
-
-        try:
-            with open(FAVORITES_FILE, encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, json.JSONDecodeError):
-            return set()
-
-        return {
-            (item.get("scope", "system"), item.get("service", ""))
-            for item in data
-            if item.get("service", "")
-        }
-
-    def save_favorites(self, favorites):
-        data = [
-            {
-                "service": service,
-                "scope": scope,
-            }
-            for scope, service in sorted(favorites)
-        ]
-
-        with open(FAVORITES_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=4)
-
     def favorite_key(self, service):
         return (service.scope, service.service)
 
     def is_favorite(self, service):
         return self.favorite_key(service) in self.favorites
-
-    def toggle_selected_favorite(self):
-        selected = self.tree.selection()
-
-        if not selected:
-            messagebox.showwarning(
-                "No service selected",
-                "No service selected.",
-            )
-            return
-
-        index = self.tree.index(selected[0])
-
-        if index >= len(self.visible_services):
-            messagebox.showwarning(
-                "No service selected",
-                "No service selected.",
-            )
-            return
-
-        service = self.visible_services[index]
-        favorite = self.favorite_key(service)
-
-        if favorite in self.favorites:
-            self.favorites.remove(favorite)
-        else:
-            self.favorites.add(favorite)
-
-        self.save_favorites(self.favorites)
-        self.render_services()
-
-    def add_service_dialog(self):
-        if not self.is_advanced_mode():
-            messagebox.showwarning(
-                "Advanced Mode required",
-                "This action is only available in Advanced Mode.",
-            )
-            return
-
-        dialog = tk.Toplevel(self.root)
-        dialog.title("Add Service")
-        dialog.geometry("420x240")
-        dialog.configure(bg=theme.BG_MAIN)
-
-        scope_var = tk.StringVar(value="system")
-        service_var = tk.StringVar()
-
-        tk.Label(
-            dialog,
-            text="Service",
-            bg=theme.BG_MAIN,
-            fg=theme.TEXT_PRIMARY,
-            font=("Arial", 10, "bold"),
-        ).pack(anchor="w", padx=18, pady=(18, 6))
-
-        service_entry = tk.Entry(
-            dialog,
-            **theme.INPUT,
-            textvariable=service_var,
-            relief="flat",
-            font=("Arial", 11),
-        )
-        service_entry.pack(fill="x", padx=18)
-        service_entry.focus_set()
-
-        tk.Label(
-            dialog,
-            text="Scope",
-            bg=theme.BG_MAIN,
-            fg=theme.TEXT_PRIMARY,
-            font=("Arial", 10, "bold"),
-        ).pack(anchor="w", padx=18, pady=(16, 6))
-
-        scope_frame = tk.Frame(dialog, bg=theme.BG_MAIN)
-        scope_frame.pack(fill="x", padx=18)
-
-        for scope in ["system", "user"]:
-            tk.Radiobutton(
-                scope_frame,
-                **theme.RADIO,
-                text=scope,
-                value=scope,
-                variable=scope_var,
-                bg=theme.BG_MAIN,
-                fg=theme.TEXT_PRIMARY,
-                font=("Arial", 10, "bold"),
-            ).pack(side="left", padx=(0, 12))
-
-        def save_service():
-            service = service_var.get().strip()
-
-            if not service:
-                messagebox.showwarning(
-                    "Missing service",
-                    "Please enter a service name.",
-                    parent=dialog,
-                )
-                return
-
-            was_added = add_service_to_config(scope_var.get(), service)
-
-            if not was_added:
-                messagebox.showwarning(
-                    "Service already exists",
-                    "This service is already saved.",
-                    parent=dialog,
-                )
-                return
-
-            dialog.destroy()
-            self.refresh_services()
-            messagebox.showinfo("Service added", "Service saved successfully.")
-
-        self.make_button(dialog, "Save", save_service, theme.ADD_BG).pack(
-            anchor="e",
-            padx=18,
-            pady=18,
-        )
-
-    def remove_selected_service(self):
-        if not self.is_advanced_mode():
-            messagebox.showwarning(
-                "Advanced Mode required",
-                "This action is only available in Advanced Mode.",
-            )
-            return
-
-        service = self.get_selected_service()
-        if not service:
-            return
-
-        confirm = messagebox.askyesno(
-            "Remove service",
-            f"Remove this saved service from config?\n\n{service.service}\n\n"
-            "This does not stop, disable or delete the real systemd service.",
-        )
-
-        if not confirm:
-            return
-
-        was_removed = remove_service_from_config(service.scope, service.service)
-
-        if not was_removed:
-            messagebox.showwarning(
-                "Service not removed",
-                "This service is not saved in services.json.",
-            )
-            return
-
-        self.refresh_services()
-        messagebox.showinfo("Service removed", "Service removed from config.")
 
     def make_button(self, parent, text, command, color):
         return tk.Button(
@@ -758,119 +615,18 @@ class MainWindow:
             return "inactive"
         return "unknown"
 
-    def refresh_services(self):
-        self.services = []
-
-        def add_service(service):
-            if (
-                not service.service
-                or service.service == "●"
-                or service.service == "not-found"
-            ):
-                return
-
-            self.services.append(service)
-
-        saved_services = load_services()
-
-        for service in saved_services:
-            add_service(service)
-
-        ok, system_services = list_service_entries("system")
-
-        if not ok:
-            messagebox.showerror("Error", str(system_services))
-            return
-
-        for service in system_services:
-            add_service(service)
-
-        self.render_services()
-        current_time = datetime.now().strftime("%H:%M:%S")
-        self.refresh_status_var.set(f"Last refresh: {current_time}")
-        self.update_system_metrics()
-
     def update_system_metrics(self):
-        metrics = get_system_metrics()
+        """Update metrics through the supported application background-I/O path."""
+        raise NotImplementedError
 
-        self.metrics_var.set(
-            f"🌡️ {metrics['temperature']}   "
-            f"💾 Free: {metrics['disk_free']}   "
-            f"🧠 RAM: {metrics['memory_available']}   "
-            f"⚙️ CPU: {metrics['cpu_load']}"
-        )
-
-    def schedule_auto_refresh(self):
-        if self.auto_refresh_enabled.get():
-            self.refresh_services()
-
-        self.root.after(
-            self.auto_refresh_interval_ms,
-            self.schedule_auto_refresh,
-        )
-
-    def render_services(self):
-        self.tree.delete(*self.tree.get_children())
-        self.visible_services = []
-
-        query = self.search_var.get().lower().strip()
-        active_filter = self.filter_var.get()
-        filtered_services = []
-
-        for service in self.services:
-            searchable_text = " ".join(
-                [
-                    service.scope,
-                    service.service,
-                    service.status,
-                    service.startup,
-                    service.name,
-                ]
-            ).lower()
-
-            if query and query not in searchable_text:
-                continue
-
-            if active_filter == "active" and service.status != "active":
-                continue
-
-            if active_filter == "inactive" and service.status != "inactive":
-                continue
-
-            if active_filter == "system" and service.scope != "system":
-                continue
-
-            if active_filter == "user" and service.scope != "user":
-                continue
-
-            filtered_services.append(service)
-
-        filtered_services.sort(
-            key=lambda service: (
-                not self.is_favorite(service),
-                service.service.lower(),
-            )
-        )
-
-        for service in filtered_services:
-            self.visible_services.append(service)
-
-            tag = self.get_tag(service.status)
-            service_name = service.service
-
-            if self.is_favorite(service):
-                service_name = f"★ {service_name}"
-
-            self.tree.insert(
-                "",
-                "end",
-                values=(
-                    service.scope,
-                    service_name,
-                    service.status,
-                    service.startup,
-                ),
-                tags=(tag,),
+    def schedule_auto_refresh(self, *, refresh_now=True):
+        try:
+            if refresh_now and self.auto_refresh_enabled.get():
+                self.refresh_services()
+        finally:
+            self.root.after(
+                self.auto_refresh_interval_ms,
+                self.schedule_auto_refresh,
             )
 
     def get_selected_service(self):
@@ -890,146 +646,6 @@ class MainWindow:
 
         return self.visible_services[index]
 
-    def confirm_system_action(self, action, service):
-        if service.scope != "system":
-            return True
-
-        return messagebox.askyesno(
-            "Confirm system action",
-            f"You are about to {action} a SYSTEM service:\n\n"
-            f"{service.service}\n\n"
-            "This may affect your operating system or critical services.\n\n"
-            "Continue?",
-        )
-
-    def start_selected(self):
-        if not self.is_advanced_mode():
-            messagebox.showwarning(
-                "Advanced Mode required",
-                "This action is only available in Advanced Mode.",
-            )
-            return
-
-        service = self.get_selected_service()
-        if not service:
-            return
-
-        if not self.confirm_system_action("start", service):
-            return
-
-        ok, message = start_service(service.scope, service.service)
-        messagebox.showinfo("Start service", message or str(ok))
-        self.refresh_services()
-
-    def stop_selected(self):
-        if not self.is_advanced_mode():
-            messagebox.showwarning(
-                "Advanced Mode required",
-                "This action is only available in Advanced Mode.",
-            )
-            return
-
-        service = self.get_selected_service()
-        if not service:
-            return
-
-        if not self.confirm_system_action("stop", service):
-            return
-
-        ok, message = stop_service(service.scope, service.service)
-        messagebox.showinfo("Stop service", message or str(ok))
-        self.refresh_services()
-
-    def restart_selected(self):
-        if not self.is_advanced_mode():
-            messagebox.showwarning(
-                "Advanced Mode required",
-                "This action is only available in Advanced Mode.",
-            )
-            return
-
-        service = self.get_selected_service()
-        if not service:
-            return
-
-        if not self.confirm_system_action("restart", service):
-            return
-
-        ok, message = restart_service(service.scope, service.service)
-        messagebox.showinfo("Restart service", message or str(ok))
-        self.refresh_services()
-
-    def enable_selected(self):
-        if not self.is_advanced_mode():
-            messagebox.showwarning(
-                "Advanced Mode required",
-                "This action is only available in Advanced Mode.",
-            )
-            return
-
-        service = self.get_selected_service()
-        if not service:
-            return
-
-        if not self.confirm_system_action("enable", service):
-            return
-
-        ok, message = enable_service(service.scope, service.service)
-        messagebox.showinfo("Enable service", message or str(ok))
-        self.refresh_services()
-
-    def disable_selected(self):
-        if not self.is_advanced_mode():
-            messagebox.showwarning(
-                "Advanced Mode required",
-                "This action is only available in Advanced Mode.",
-            )
-            return
-
-        service = self.get_selected_service()
-        if not service:
-            return
-
-        if not self.confirm_system_action("disable", service):
-            return
-
-        ok, message = disable_service(service.scope, service.service)
-        messagebox.showinfo("Disable service", message or str(ok))
-        self.refresh_services()
-
-    def show_logs_selected(self):
-        service = self.get_selected_service()
-        if not service:
-            return
-
-        ok, logs = get_service_logs(service.scope, service.service, lines=80)
-
-        if not logs:
-            logs = "No logs available."
-
-        log_window = tk.Toplevel(self.root)
-        log_window.title(f"Logs - {service.service}")
-        log_window.geometry("900x520")
-        log_window.configure(bg=theme.BG_MAIN)
-
-        text = tk.Text(
-            log_window,
-            **theme.INPUT,
-            relief="flat",
-            wrap="word",
-            font=("Courier New", 10),
-        )
-        text.pack(fill="both", expand=True, padx=12, pady=12)
-
-        text.insert("1.0", logs)
-        text.configure(state="disabled")
-
-        if not ok:
-            messagebox.showwarning(
-                "Logs warning",
-                "Logs could not be loaded completely. See log window for details.",
-            )
-
     def open_selected_url(self):
         service = self.get_selected_service()
         if not service:
@@ -1044,83 +660,29 @@ class MainWindow:
             )
             return
 
-        webbrowser.open(url)
-
-    def show_service_details(self):
-        selected = self.tree.selection()
-
-        if not selected:
+        validated_url = validated_service_url(url)
+        if not validated_url:
             messagebox.showwarning(
-                "No service selected",
-                "No service selected.",
+                "Unsupported URL",
+                "Only HTTP and HTTPS service URLs can be opened.",
             )
             return
 
-        index = self.tree.index(selected[0])
+        webbrowser.open(validated_url)
 
-        if index >= len(self.visible_services):
-            messagebox.showwarning(
-                "No service selected",
-                "No service selected.",
-            )
-            return
-
-        service = self.visible_services[index]
-
-        if service.scope == "user":
-            cmd = ["systemctl", "--user", "show", service.service]
-        else:
-            cmd = ["systemctl", "show", service.service]
-
-        fields = [
-            "Id",
-            "Description",
-            "LoadState",
-            "ActiveState",
-            "UnitFileState",
-            "MainPID",
-            "ExecMainStartTimestamp",
-            "FragmentPath",
-        ]
+    def close(self):
+        diagnostics_window = getattr(self, "diagnostics_window", None)
+        if diagnostics_window is not None:
+            try:
+                diagnostics_window.close()
+            except (AttributeError, tk.TclError):
+                pass
 
         try:
-            result = subprocess.run(cmd, text=True, capture_output=True)
-        except OSError:
-            details = "Unable to read service details."
-        else:
-            if result.returncode != 0:
-                details = "Unable to read service details."
-            else:
-                values = {}
-
-                for line in result.stdout.splitlines():
-                    if "=" not in line:
-                        continue
-
-                    key, value = line.split("=", 1)
-                    if key in fields:
-                        values[key] = value
-
-                details = "\n".join(
-                    f"{field}: {values.get(field, '-')}" for field in fields
-                )
-
-        details_window = tk.Toplevel(self.root)
-        details_window.title("Service Details")
-        details_window.geometry("760x420")
-        details_window.configure(bg=theme.BG_MAIN)
-
-        text = tk.Text(
-            details_window,
-            **theme.INPUT,
-            relief="flat",
-            wrap="word",
-            font=("Courier New", 10),
-        )
-        text.pack(fill="both", expand=True, padx=12, pady=12)
-
-        text.insert("1.0", details)
-        text.configure(state="disabled")
+            self.task_runner.close()
+        finally:
+            self.root.destroy()
 
     def run(self):
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.mainloop()

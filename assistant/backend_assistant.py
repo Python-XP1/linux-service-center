@@ -1,12 +1,19 @@
-from core.backend_selector import get_backend, get_backend_name
+from backends import dbus_backend
+from core.backend_selector import get_backend
 
 
 def get_backend_info() -> dict:
-    backend = get_backend()
-    backend_name = get_backend_name()
+    backend = get_backend(
+        scope="system",
+        operation="listing",
+    )
+    backend_name = "dbus" if backend is dbus_backend else "systemctl"
 
     if backend_name == "dbus":
-        notes = "Using DBus backend for service listing. Actions currently fallback to systemctl."
+        notes = (
+            "Using DBus for system-scope read-only discovery when available; "
+            "mutating actions use systemctl."
+        )
     else:
         notes = "Using systemctl subprocess backend."
 

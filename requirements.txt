@@ -1,3 +1,9 @@
-psutil>=5.9
+# No mandatory third-party PyPI packages are required for the supported
+# systemctl-based runtime path.
+#
+# Optional visual enhancement:
 Pillow>=9.0
-pydbus>=0.6.0
+#
+# Optional D-Bus support is intentionally not installed from PyPI here.
+# pydbus depends on native PyGObject/GI components that are best supplied by
+# the target Linux distribution. See README.md for the Debian-family setup.

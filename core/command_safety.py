@@ -37,6 +37,34 @@ SYSTEMCTL_OPTIONS_WITH_VALUE = {
     "--type",
     "-t",
 }
+SYSTEMCTL_FLAG_OPTIONS = {
+    "--all",
+    "--failed",
+    "--full",
+    "--no-legend",
+    "--no-pager",
+    "--plain",
+    "--quiet",
+    "-q",
+    "--system",
+    "--user",
+    "--value",
+}
+
+TRUSTED_EXECUTABLE_PATHS = {
+    "sudo": {"/usr/bin/sudo", "/bin/sudo"},
+    "systemctl": {"/usr/bin/systemctl", "/bin/systemctl"},
+    "journalctl": {"/usr/bin/journalctl", "/bin/journalctl"},
+    "ps": {"/usr/bin/ps", "/bin/ps"},
+    "pstree": {"/usr/bin/pstree", "/bin/pstree"},
+    "systemd-cgls": {"/usr/bin/systemd-cgls", "/bin/systemd-cgls"},
+    "sleep": {"/usr/bin/sleep", "/bin/sleep"},
+    "python": {"/usr/bin/python", "/bin/python"},
+    "python3": {"/usr/bin/python3", "/bin/python3"},
+    "kill": {"/usr/bin/kill", "/bin/kill"},
+    "killall": {"/usr/bin/killall", "/bin/killall"},
+    "pkill": {"/usr/bin/pkill", "/bin/pkill"},
+}
 
 
 def split_command(command: str) -> list[str]:
@@ -51,100 +79,192 @@ def command_name(token: str) -> str:
     return token.rsplit("/", 1)[-1]
 
 
-def systemctl_action(parts: list[str]) -> str:
-    """Return the first systemctl action after supported global options.
+def trusted_command_name(token: str) -> str:
+    """Return a known executable name only for trusted command spellings.
 
-    Unknown/ambiguous option layouts deliberately return an empty action so the
-    caller can fail closed instead of accidentally classifying a write command
-    as read-only.
+    Bare command names are accepted because generated suggestions intentionally
+    rely on the user's PATH. Absolute paths are accepted only for common system
+    locations. Arbitrary relative or absolute paths fail closed.
     """
+    if "/" not in token:
+        return token if token in TRUSTED_EXECUTABLE_PATHS else ""
+
+    for name, paths in TRUSTED_EXECUTABLE_PATHS.items():
+        if token in paths:
+            return name
+
+    return ""
+
+
+def _consume_systemctl_option(parts: list[str], index: int) -> int | None:
+    token = parts[index]
+
+    if token in SYSTEMCTL_FLAG_OPTIONS:
+        return index + 1
+
+    if token in SYSTEMCTL_OPTIONS_WITH_VALUE:
+        if index + 1 >= len(parts):
+            return None
+        return index + 2
+
+    if token.startswith("--") and "=" in token:
+        option, value = token.split("=", 1)
+        if option in SYSTEMCTL_OPTIONS_WITH_VALUE and value:
+            return index + 1
+        return None
+
+    return None
+
+
+def _systemctl_action_index(parts: list[str]) -> int | None:
     index = 1
+
     while index < len(parts):
         token = parts[index]
 
         if token == "--":
             index += 1
-            break
-
-        if token in SYSTEMCTL_OPTIONS_WITH_VALUE:
-            if index + 1 >= len(parts):
-                return ""
-            index += 2
-            continue
-
-        if token.startswith("--") and "=" in token:
-            index += 1
-            continue
+            return index if index < len(parts) else None
 
         if token.startswith("-"):
+            next_index = _consume_systemctl_option(parts, index)
+            if next_index is None:
+                return None
+            index = next_index
+            continue
+
+        return index
+
+    return None
+
+
+def systemctl_action(parts: list[str]) -> str:
+    """Return the action only when all leading systemctl options are known."""
+    index = _systemctl_action_index(parts)
+    if index is None:
+        return ""
+    return parts[index]
+
+
+def _systemctl_read_only_form(parts: list[str]) -> bool:
+    action_index = _systemctl_action_index(parts)
+    if action_index is None:
+        return False
+
+    action = parts[action_index]
+    if action not in READ_ONLY_SYSTEMCTL_ACTIONS:
+        return False
+
+    index = action_index + 1
+    options_enabled = True
+
+    while index < len(parts):
+        token = parts[index]
+
+        if options_enabled and token == "--":
+            options_enabled = False
             index += 1
             continue
 
-        return token
+        if options_enabled and token.startswith("-"):
+            next_index = _consume_systemctl_option(parts, index)
+            if next_index is None:
+                return False
+            index = next_index
+            continue
 
-    if index < len(parts):
-        return parts[index]
-    return ""
+        index += 1
+
+    return True
 
 
 def command_requires_advanced(command: str) -> bool:
     """Return True when copying the command should require Advanced Mode.
 
-    Only known diagnostic command forms are accepted. This is a suggestion
-    classifier, not a shell sandbox; executable identity and environment are
-    assumed trusted. Unknown forms require Advanced Mode.
+    This is a conservative UX classifier, not an authorization boundary.
+    Unknown executables, arbitrary executable paths, unknown options, Python
+    execution and shell syntax all require Advanced Mode.
     """
-    # Reject shell syntax conservatively, even inside quoted arguments.
-    if any(character in command for character in ";&|<>`$\n\r"):
+    if any(character in command for character in ";&|<>\x60$\n\r"):
         return True
+
     try:
         parts = shlex.split(command.strip())
     except ValueError:
         return True
+
     if not parts:
         return False
 
-    if command_name(parts[0]) == "sudo":
+    executable = trusted_command_name(parts[0])
+    if not executable:
+        return True
+
+    if executable == "sudo":
         parts = parts[1:]
         if not parts:
             return True
-        # Generated commands use plain ``sudo <command>``. Rather than trying
-        # to fully emulate sudo's option parser, any option-bearing wrapper is
-        # conservatively classified as Advanced.
+
+        # Generated commands use plain sudo <command>. Any sudo option remains
+        # Advanced rather than trying to emulate sudo's full parser.
         if parts[0].startswith("-"):
             return True
 
-    executable = command_name(parts[0])
+        executable = trusted_command_name(parts[0])
+        if not executable:
+            return True
+
     if executable in DESTRUCTIVE_PROCESS_COMMANDS:
         return True
 
     if executable == "systemctl":
-        return systemctl_action(parts) not in READ_ONLY_SYSTEMCTL_ACTIONS
+        return not _systemctl_read_only_form(parts)
 
     args = parts[1:]
+
     if executable in {"ps", "pstree"}:
         option = "-fp" if executable == "ps" else "-sp"
-        return not (len(args) == 2 and args[0] == option and args[1].isascii()
-                    and args[1].isdigit() and int(args[1]) > 0)
+        return not (
+            len(args) == 2
+            and args[0] == option
+            and args[1].isascii()
+            and args[1].isdigit()
+            and int(args[1]) > 0
+        )
+
     if executable == "systemd-cgls":
         return args not in ([], ["--user"])
+
     if executable == "sleep":
         return args != ["2"]
+
     if executable in {"python", "python3"}:
-        # Only the project's diagnostic entry point with exactly one query.
-        # As with other suggestions, run this relative path from the project root.
-        return not (len(args) == 2 and args[0] == "diagnostics/process_inspector.py"
-                    and bool(args[1]))
+        # Relative inspector execution still depends on trusted CWD/source.
+        return True
+
     if executable == "journalctl":
-        # Accept only the generated log-reading grammar, never maintenance options.
         if args[:1] == ["--user"]:
             args = args[1:]
-        if len(args) < 2 or args[0] != "-u" or not args[1] or args[1].startswith("-"):
+
+        if (
+            len(args) < 2
+            or args[0] != "-u"
+            or not args[1]
+            or args[1].startswith("-")
+        ):
             return True
+
         args = args[2:]
+
         if args[:1] == ["-n"]:
-            if len(args) < 2 or not args[1].isascii() or not args[1].isdigit():
+            if (
+                len(args) < 2
+                or not args[1].isascii()
+                or not args[1].isdigit()
+            ):
                 return True
             args = args[2:]
+
         return args not in ([], ["--no-pager"])
+
     return True

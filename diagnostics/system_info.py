@@ -5,10 +5,21 @@ import subprocess
 
 SEPARATOR = "------------------------"
 LABEL_WIDTH = 12
+COMMAND_TIMEOUT_SECONDS = 5
 
 
 def run_command(command: list[str]) -> str:
-    result = subprocess.run(command, text=True, capture_output=True)
+    try:
+        result = subprocess.run(
+            command,
+            text=True,
+            capture_output=True,
+            timeout=COMMAND_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return "Command timed out."
+    except (FileNotFoundError, PermissionError, OSError):
+        return "Command failed."
 
     if result.returncode != 0:
         return result.stderr.strip() or "Command failed."
@@ -72,13 +83,18 @@ def read_temperature() -> str:
         ]
     )
 
-    if not value or value in {"Command failed.", "Not available"}:
+    if not value or value in {"Command failed.", "Command timed out.", "Not available"}:
         return "n/a"
 
     return value
 
 
 def read_cpu_load() -> str:
+    """Return one-minute load average normalized by logical CPU count.
+
+    This is scheduler load, not CPU utilization, so it is deliberately not
+    rendered as a percentage.
+    """
     load = run_command(["sh", "-c", "awk '{print $1}' /proc/loadavg"])
 
     try:
@@ -87,10 +103,10 @@ def read_cpu_load() -> str:
     except (TypeError, ValueError):
         return "n/a"
 
-    if cpu_count <= 0:
+    if cpu_count <= 0 or load_value < 0:
         return "n/a"
 
-    return f"{round((load_value / cpu_count) * 100)}%"
+    return f"{load_value / cpu_count:.2f}/core"
 
 
 def get_system_metrics() -> dict[str, str]:

@@ -1,0 +1,42 @@
+Source: linux-service-center
+Section: admin
+Priority: optional
+Maintainer: PythonXP <pythonxp@localhost>
+Build-Depends:
+ debhelper-compat (= 13),
+ git,
+ python3 (>= 3.10),
+ python3-pil,
+ python3-pil.imagetk,
+ python3-tk
+Standards-Version: 4.7.0
+Homepage: https://github.com/Python-XP1/linux-service-center
+Rules-Requires-Root: no
+
+Package: linux-service-center
+Architecture: all
+Depends:
+ ${misc:Depends},
+ procps,
+ psmisc,
+ python3 (>= 3.10),
+ python3-tk,
+ sudo,
+ systemd,
+ util-linux
+Recommends:
+ python3-pil,
+ python3-pil.imagetk
+Suggests:
+ gir1.2-glib-2.0,
+ python3-gi,
+ python3-pydbus
+Description: graphical and CLI manager for systemd services
+ Linux Service Center provides a Tkinter desktop interface and an interactive
+ command-line interface for inspecting and managing systemd system and user
+ services.
+ .
+ It includes service discovery, logs, saved-service metadata, favorites,
+ bounded diagnostics and a Process Inspector. Administrative mutations require
+ the application's Advanced Mode and remain subject to normal sudo/systemd
+ authorization.

@@ -11,15 +11,16 @@ from core.config_loader import (
     remove_service_from_config,
 )
 from core.favorites import (
+    JsonStoreError,
     load_favorites,
-    save_favorites,
-    toggle_favorite,
+    toggle_saved_favorite,
 )
 from core.service_catalog import (
     filter_services,
     find_service,
     load_service_catalog,
 )
+from core.service_details import format_service_details, load_service_details
 from core.service_manager import (
     list_service_entries,
     start_service as core_start_service,
@@ -29,8 +30,11 @@ from core.service_manager import (
     disable_service as core_disable_service,
     get_service_logs as core_get_service_logs,
 )
+from core.service_target import validate_service_target
+from core.url_safety import validated_service_url
+from diagnostics.process_analysis import analyze_query
 from diagnostics.process_inspector_adapter import build_command_items
-from diagnostics.process_inspector import analyze_query, group_results, print_group_result
+from diagnostics.process_inspector import group_results, print_group_result
 from diagnostics.system_info import get_system_metrics
 
 
@@ -185,8 +189,12 @@ class CliMenu:
         catalog = load_service_catalog()
         if not catalog.system_available:
             print(f"Warning: system services unavailable: {catalog.system_error}")
+        elif not catalog.system_complete:
+            print(f"Warning: system service discovery is partial: {catalog.system_error}")
         if not catalog.user_available:
             print(f"Warning: user services unavailable: {catalog.user_error}")
+        elif not catalog.user_complete:
+            print(f"Warning: user service discovery is partial: {catalog.user_error}")
         return catalog
 
     def _print_service_list(self, title, services):
@@ -256,6 +264,8 @@ class CliMenu:
 
         print()
         print(f"{label} services: {len(services)}")
+        if not getattr(services, "complete", True):
+            print(f"Warning: discovery is partial: {services.warning}")
 
         for service in services:
             print(
@@ -299,32 +309,16 @@ class CliMenu:
         if service is None:
             return
 
+        details = load_service_details(service)
+
         print()
         print("Service details")
         print("---------------")
-        for label, value in (
-            ("Scope", service.scope),
-            ("Service", service.service),
-            ("Name", service.name),
-            ("Status", service.status),
-            ("Startup", service.startup),
-            ("Uptime", service.uptime),
-            ("URL", service.url),
-            ("Folder", service.folder),
-            ("Working directory", service.working_directory),
-            ("Virtualenv", service.venv_path),
-            ("Python", service.python_executable),
-            ("Start command", service.start_command),
-        ):
-            print(f"{label}: {value or '-'}")
+        print(format_service_details(details))
 
     def ask_scope(self):
         scope = input("Scope [system/user] (default: system): ").strip().lower()
-
-        if scope == "user":
-            return "user"
-
-        return "system"
+        return scope or "system"
 
     def ask_service_name(self):
         service = input("Service name: ").strip()
@@ -355,11 +349,25 @@ class CliMenu:
             print("No service entered.")
             return
 
-        if scope == "system" and not self.confirm_system_action(action_name, service):
+        try:
+            target = validate_service_target(scope, service)
+        except ValueError as error:
+            print(f"Invalid service target: {error}")
+            return
+
+        if target.scope == "system" and not self.confirm_system_action(
+            action_name,
+            target.service,
+        ):
             print("Cancelled.")
             return
 
-        ok, message = action_func(scope, service)
+        # Re-check immediately before the mutation. User input and confirmation
+        # may have taken longer than the Advanced Mode inactivity window.
+        if not self.require_advanced_mode():
+            return
+
+        ok, message = action_func(target.scope, target.service)
 
         if ok:
             print("OK")
@@ -407,10 +415,19 @@ class CliMenu:
             print("No service entered.")
             return
 
-        if add_service_to_config(scope, service):
+        if not self.require_advanced_mode():
+            return
+
+        result = add_service_to_config(scope, service)
+        if result.success and result.changed:
             print(f"Saved service added: [{scope}] {service}")
-        else:
+        elif result.success:
             print("Service is already saved.")
+        else:
+            print(
+                "Saved service could not be added: "
+                + (result.error or result.reason)
+            )
 
     def remove_saved_service(self):
         if not self.require_advanced_mode():
@@ -427,19 +444,34 @@ class CliMenu:
             print("Cancelled.")
             return
 
-        if remove_service_from_config(scope, service):
+        if not self.require_advanced_mode():
+            return
+
+        result = remove_service_from_config(scope, service)
+        if result.success and result.changed:
             print("Saved service removed. The real systemd service was not changed.")
-        else:
+        elif result.success:
             print("Service is not present in saved services.")
+        else:
+            print(
+                "Saved service could not be removed: "
+                + (result.error or result.reason)
+            )
 
     def toggle_favorite_service(self):
         service = self._ask_catalog_service()
         if service is None:
             return
 
-        favorites = load_favorites()
-        favorites, added = toggle_favorite(favorites, service.scope, service.service)
-        save_favorites(favorites)
+        try:
+            _, added = toggle_saved_favorite(
+                service.scope,
+                service.service,
+            )
+        except (JsonStoreError, OSError, ValueError) as error:
+            print(f"Favorites could not be updated: {error}")
+            return
+
         print("Added to favorites." if added else "Removed from favorites.")
 
     def show_favorite_services(self):
@@ -484,5 +516,10 @@ class CliMenu:
             print("This service has no configured URL.")
             return
 
-        opened = webbrowser.open(service.url)
-        print(f"Opened: {service.url}" if opened else f"Could not open: {service.url}")
+        url = validated_service_url(service.url)
+        if not url:
+            print("Unsupported service URL. Only HTTP and HTTPS URLs are allowed.")
+            return
+
+        opened = webbrowser.open(url)
+        print(f"Opened: {url}" if opened else f"Could not open: {url}")

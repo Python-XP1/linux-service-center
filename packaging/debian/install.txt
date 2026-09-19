@@ -1,0 +1,9 @@
+assistant usr/lib/linux-service-center
+backends usr/lib/linux-service-center
+cli usr/lib/linux-service-center
+core usr/lib/linux-service-center
+diagnostics usr/lib/linux-service-center
+models usr/lib/linux-service-center
+ui usr/lib/linux-service-center
+logo.PNG usr/lib/linux-service-center
+debian/linux-service-center.desktop usr/share/applications

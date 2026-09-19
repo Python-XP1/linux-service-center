@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Linux Service Center
+Comment=Manage and diagnose systemd services
+Exec=linux-service-center
+Icon=/usr/lib/linux-service-center/logo.PNG
+Terminal=false
+Categories=System;Utility;
+Keywords=systemd;services;linux;diagnostics;
+StartupNotify=true

@@ -1,0 +1,14 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	:
+
+override_dh_auto_test:
+	PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=0 PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v
+
+override_dh_auto_install:
+	install -D -m 0755 debian/linux-service-center-launcher debian/linux-service-center/usr/bin/linux-service-center
+	install -D -m 0755 debian/linux-service-center-cli-launcher debian/linux-service-center/usr/bin/linux-service-center-cli

@@ -8,7 +8,10 @@ from typing import Callable
 
 from diagnostics.process_inspector_adapter import analyze_grouped_query
 from diagnostics.system_info import get_system_diagnostics
+from ui.background_tasks import UiTaskRunner
 
+
+SYSTEM_OVERVIEW_TIMEOUT_SECONDS = 30
 
 BG = theme.BG_MAIN
 PANEL = theme.BG_PANEL
@@ -36,6 +39,7 @@ class DiagnosticsWindow:
         self.analysis_request_id = 0
         self.analysis_running = False
         self.analysis_queue = queue.Queue()
+        self.analysis_cancel_event = None
         self.last_advanced_mode = None
 
         self.window = tk.Toplevel(parent)
@@ -43,6 +47,10 @@ class DiagnosticsWindow:
         self.window.configure(bg=BG)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self._set_responsive_geometry()
+        self.system_task_runner = UiTaskRunner(
+            self.window,
+            max_workers=1,
+        )
 
         self.query_var = tk.StringVar(master=self.window)
         self.status_var = tk.StringVar(master=self.window, value="Ready.")
@@ -436,11 +444,31 @@ class DiagnosticsWindow:
         widget.configure(state="disabled")
 
     def refresh_system_overview(self):
-        try:
-            diagnostics = get_system_diagnostics()
-        except Exception as exc:
-            diagnostics = f"Unable to load system diagnostics.\n\n{exc}"
-        self._set_text(self.system_text, diagnostics or "No diagnostics available.")
+        self._set_text(self.system_text, "Loading system diagnostics...")
+
+        submitted = self.system_task_runner.submit(
+            get_system_diagnostics,
+            on_success=lambda diagnostics: self._set_text(
+                self.system_text,
+                diagnostics or "No diagnostics available.",
+            ),
+            on_error=lambda error: self._set_text(
+                self.system_text,
+                f"Unable to load system diagnostics.\n\n{error}",
+            ),
+            on_timeout=lambda: self._set_text(
+                self.system_text,
+                "System diagnostics timed out.",
+            ),
+            key="system-overview",
+            timeout_seconds=SYSTEM_OVERVIEW_TIMEOUT_SECONDS,
+        )
+        if not submitted:
+            self._set_text(
+                self.system_text,
+                "System diagnostics are already running.",
+            )
+        return submitted
 
     def start_analysis(self, event=None):
         if self.analysis_running:
@@ -452,8 +480,13 @@ class DiagnosticsWindow:
             self.query_entry.focus_set()
             return
 
+        if self.analysis_cancel_event is not None:
+            self.analysis_cancel_event.set()
+
         self.analysis_request_id += 1
         request_id = self.analysis_request_id
+        cancel_event = threading.Event()
+        self.analysis_cancel_event = cancel_event
         self.analysis_running = True
         theme.set_button_state(self.analyze_button, "disabled", text="Analyzing...")
         self.status_var.set(f"Analyzing: {query}")
@@ -467,19 +500,36 @@ class DiagnosticsWindow:
 
         worker = threading.Thread(
             target=self._analysis_worker,
-            args=(request_id, query),
+            args=(request_id, query, cancel_event),
             daemon=True,
         )
         worker.start()
         self.window.after(100, self._poll_analysis_queue)
 
-    def _analysis_worker(self, request_id: int, query: str):
+    def _analysis_worker(
+        self,
+        request_id: int,
+        query: str,
+        cancel_event: threading.Event,
+    ):
+        def should_cancel():
+            return (
+                cancel_event.is_set()
+                or self.closed
+                or request_id != self.analysis_request_id
+            )
+
         try:
-            groups = analyze_grouped_query(query)
+            groups = analyze_grouped_query(
+                query,
+                should_cancel=should_cancel,
+            )
         except Exception as exc:
-            self.analysis_queue.put((request_id, None, str(exc)))
+            if not should_cancel():
+                self.analysis_queue.put((request_id, None, str(exc)))
         else:
-            self.analysis_queue.put((request_id, groups, None))
+            if not should_cancel():
+                self.analysis_queue.put((request_id, groups, None))
 
     def _poll_analysis_queue(self):
         if self.closed:
@@ -503,6 +553,7 @@ class DiagnosticsWindow:
 
     def _finish_analysis(self, groups, error):
         self.analysis_running = False
+        self.analysis_cancel_event = None
         theme.set_button_state(self.analyze_button, "normal", text="Analyze")
 
         if error:
@@ -735,7 +786,12 @@ class DiagnosticsWindow:
             return
 
         self.closed = True
+        if self.analysis_cancel_event is not None:
+            self.analysis_cancel_event.set()
         self.analysis_request_id += 1
+        system_task_runner = getattr(self, "system_task_runner", None)
+        if system_task_runner is not None:
+            system_task_runner.close()
         if self.on_close is not None:
             self.on_close()
         self.window.destroy()

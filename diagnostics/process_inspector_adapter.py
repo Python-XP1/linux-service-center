@@ -8,7 +8,8 @@ from core.command_safety import (
     systemctl_action,
     command_requires_advanced,
 )
-from diagnostics.process_inspector import analyze_query, group_results
+from diagnostics.process_analysis import analyze_query
+from diagnostics.process_inspector import group_results
 
 
 def build_command_items(result: dict) -> list[dict]:
@@ -35,9 +36,14 @@ def build_command_items(result: dict) -> list[dict]:
     return items
 
 
-def analyze_grouped_query(query: str) -> list[dict]:
-    """Run the existing inspector and enrich its grouped structured results for the GUI."""
-    groups = group_results(analyze_query(query))
+def analyze_grouped_query(query: str, should_cancel=None) -> list[dict]:
+    """Run cached inspector analysis and enrich grouped results for the GUI."""
+    if should_cancel is None:
+        results = analyze_query(query)
+    else:
+        results = analyze_query(query, should_cancel=should_cancel)
+
+    groups = group_results(results)
 
     for group in groups:
         primary = group.get("primary", {})
