@@ -3,7 +3,7 @@ set -eu
 
 PROJECT_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TEMPLATE_DIR="$PROJECT_ROOT/packaging/debian"
-PACKAGE_VERSION="0.10.0~dev1"
+PACKAGE_VERSION="0.10.0~rc2"
 PACKAGE_NAME="linux-service-center"
 OUTPUT_DIR="$PROJECT_ROOT/dist"
 

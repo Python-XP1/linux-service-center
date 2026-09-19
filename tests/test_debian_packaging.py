@@ -142,15 +142,15 @@ class DebianPackagingTests(unittest.TestCase):
         )
         self.assertIn("Terminal=false", desktop)
 
-    def test_package_version_is_development_not_release_candidate(self):
+    def test_package_version_is_release_candidate(self):
         changelog = self.read_template("changelog.txt")
 
         self.assertTrue(
             changelog.startswith(
-                "linux-service-center (0.10.0~dev1)"
+                "linux-service-center (0.10.0~rc2)"
             )
         )
-        self.assertNotIn("~rc", changelog.lower())
+        self.assertNotIn("~dev", changelog.lower())
 
     def test_build_script_uses_fresh_tree_and_copies_only_finished_deb_back(self):
         script = (

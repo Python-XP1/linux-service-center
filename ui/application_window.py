@@ -50,7 +50,7 @@ BOTTOM_SAFE_AREA = 28
 LOGO_PATH = Path(__file__).resolve().parent.parent / "logo.PNG"
 LOGO_MAX_SIZE = 56
 GITHUB_URL = "https://github.com/Python-XP1/linux-service-center"
-APP_STATUS = "Development build"
+APP_STATUS = "Release candidate 2"
 
 UI_CATALOG_TIMEOUT_SECONDS = 30
 UI_DETAILS_TIMEOUT_SECONDS = 20

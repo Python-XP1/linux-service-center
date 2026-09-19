@@ -1,13 +1,13 @@
 # Changelog
 
-## 0.10.0-dev - 2026-09-13
+## 0.10.0-rc2 - 2026-09-19
 
-_Development snapshot. This is not yet a stable release._
+_Release candidate 2. This is not yet a stable release._
 
 ### Added
 
-- Added Debian packaging templates and an isolated `scripts/build_deb.sh` workflow for a development `0.10.0~dev1` `Architecture: all` package, with GUI/CLI launchers, desktop integration, explicit runtime dependency metadata and a whitelisted runtime payload.
-- Added packaging regression tests that verify runtime-file exclusions, Debian dependency metadata, launcher paths, desktop integration, development-version semantics and the isolated build workflow.
+- Added Debian packaging templates and an isolated `scripts/build_deb.sh` workflow for a release-candidate `0.10.0~rc2` `Architecture: all` package, with GUI/CLI launchers, desktop integration, explicit runtime dependency metadata and a whitelisted runtime payload.
+- Added packaging regression tests that verify runtime-file exclusions, Debian dependency metadata, launcher paths, desktop integration, release-candidate version semantics and the isolated build workflow.
 - Added a reproducible release gate in `scripts/release_gate.py` that ties compilation and the full test suite to an exact Git commit, verifies clean worktrees, requires the tests to be versioned, and can prove a release tag resolves exactly to the tested HEAD.
 - Added GitHub Actions release-gate automation for Python 3.10, 3.11 and 3.12, an optional Pillow-enabled pass, and exact tag-to-HEAD validation for pushed `v*` tags.
 - Integrated the Process Inspector into the main CLI as a dedicated menu entry.

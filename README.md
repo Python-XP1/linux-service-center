@@ -3,17 +3,17 @@
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Platform](https://img.shields.io/badge/platform-Linux-green)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
-![Version](https://img.shields.io/badge/version-0.10.0--dev-B79A6A)
-![Status](https://img.shields.io/badge/status-active%20development-orange)
+![Version](https://img.shields.io/badge/version-0.10.0--rc2-B79A6A)
+![Status](https://img.shields.io/badge/status-release%20candidate-orange)
 
 Linux Service Center is a Linux-only service management and diagnostics tool with a modern Tkinter GUI and an interactive CLI.
 
 It is developed primarily on Raspberry Pi OS / Debian-family systems using `systemd`. Other systemd-based distributions may work, but are not currently covered by the same development test environment.
 
 > [!WARNING]
-> **Development version:** `v0.10.0-dev`
+> **Release candidate:** `v0.10.0-rc2`
 >
-> This is an active development snapshot, not a stable production release. Features, UI details and internal APIs may still change.
+> This is a release candidate, not a stable production release. It has passed the strict isolated-commit gate and practical Debian package validation, but broader distribution testing is still pending.
 
 Public repository:
 
@@ -156,7 +156,7 @@ python3 -m pip install -r requirements.txt
 
 For optional D-Bus support using distribution-provided PyGObject/pydbus modules, use the `--system-site-packages` variant shown in the Requirements section.
 
-### Development Debian package
+### Release Candidate Debian package
 
 The repository contains a tested Debian packaging definition under `packaging/debian/`.
 Because the project tooling keeps the development tree free of generated Debian
@@ -164,7 +164,7 @@ state, `scripts/build_deb.sh` creates a fresh temporary source tree,
 materializes the standard `debian/` files there, runs the package test phase
 and builds the binary package with `dpkg-buildpackage`.
 
-Build the current development package with:
+Build the current release-candidate package with:
 
 ```bash
 bash scripts/build_deb.sh
@@ -179,11 +179,11 @@ sudo apt install build-essential debhelper dpkg-dev git python3-tk python3-pil p
 The expected artifact is:
 
 ```text
-dist/linux-service-center_0.10.0~dev1_all.deb
+dist/linux-service-center_0.10.0~rc2_all.deb
 ```
 
-The package is intentionally marked as a development build, not a Release
-Candidate. Its runtime payload contains the supported application modules,
+The package is intentionally marked as a Release Candidate, not a stable
+release. Its runtime payload contains the supported application modules,
 launchers, logo and desktop entry. Repository-local JSON state, tests,
 screenshots, legacy code and developer caches are excluded from the installed
 package.
@@ -191,7 +191,7 @@ package.
 To install the locally built package:
 
 ```bash
-sudo apt install ./dist/linux-service-center_0.10.0~dev1_all.deb
+sudo apt install ./dist/linux-service-center_0.10.0~rc2_all.deb
 ```
 
 The installed launchers are `linux-service-center` for the GUI and
@@ -315,11 +315,11 @@ GitHub Actions repeats the strict gate on Python 3.10, 3.11 and 3.12, runs an ad
 
 ---
 
-## Development status
+## Release status
 
-Current development version: **v0.10.0-dev**.
+Current release candidate: **v0.10.0-rc2**.
 
-The current development cycle focuses on CLI/GUI parity, safer administrative actions, Process Inspector diagnostics and a more polished desktop UI.
+The current release-candidate cycle focuses on validating CLI/GUI parity, safer administrative actions, Process Inspector diagnostics, Debian packaging and upgrade behavior.
 
 The latest stable release documented in the changelog remains **v0.9.4** until a new stable version is explicitly released.
 
