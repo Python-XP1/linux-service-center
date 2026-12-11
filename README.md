@@ -333,4 +333,4 @@ MIT License. See `LICENSE.txt`.
 
 ---
 
-Built with ❤️ by PythonXP.
+Built with ❤️ by PythonXP. Supported by AI.
